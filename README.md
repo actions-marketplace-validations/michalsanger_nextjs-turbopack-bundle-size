@@ -1,6 +1,6 @@
 # Next.js Turbopack Bundle Size
 
-A GitHub Action that tracks Next.js App Router bundle sizes across pull requests. It stores a baseline on the repository's default branch and posts a route-by-route size comparison comment on every PR.
+A GitHub Action that tracks Next.js App Router bundle sizes across pull requests. It stores a baseline for each branch and posts a route-by-route size comparison comment on every PR.
 
 ## Usage
 
@@ -40,10 +40,11 @@ The action posts a comment like this on every pull request:
 | ----------------------------- | -------- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `github-token`                | Yes      | —                                           | GitHub token for downloading baseline artifact and posting PR comments                                                                                                                                                                                                                                                     |
 | `stats-path`                  | No       | `.next/diagnostics/route-bundle-stats.json` | Path to the Turbopack stats file. Auto-detects legacy path `.next/server/webpack-stats.json` if the default doesn't exist.                                                                                                                                                                                                 |
-| `artifact-name`               | No       | `turbopack-main-stats`                      | Artifact name for storing the baseline stats                                                                                                                                                                                                                                                                               |
+| `artifact-name`               | No       | `turbopack-main-stats`                      | Artifact name prefix for storing baseline stats. The branch name is appended automatically (e.g. `turbopack-main-stats-main`).                                                                                                                                                                                             |
 | `minimum-change-threshold`    | No       | `0`                                         | Byte threshold below which a size change is considered unchanged. For example, `500` means changes of 500 B or less are shown as "➖ No change".                                                                                                                                                                           |
 | `budget-percent-increase-red` | No       | `0`                                         | Percentage threshold for flagging size increases as critical. Increases above this percentage show 🔴, others show 🟡. Default `0` means all increases show 🔴. For example, `20` means only increases above 20% are flagged red.                                                                                          |
 | `app-name`                    | No       | —                                           | Application name in the report header (e.g. `My App` → "📦 My App — App Router Sizes (Turbopack)"). When set, the sticky PR comment uses `bundle-size-report-{name}` so matrix jobs for multiple apps do not overwrite each other. If not set, a generic header and the default comment key `bundle-size-report` are used. |
+| `baseline-workflow`           | No       | —                                           | Workflow file name (e.g. `main.yml`) to look up the baseline artifact in. Set this when the baseline artifact is uploaded by a different workflow than the one running this action. When unset, the artifact is searched in the current workflow.                                                                          |
 
 ## Required Permissions
 
@@ -56,8 +57,23 @@ permissions:
 
 ## How It Works
 
-- **On push to the default branch** (auto-detected): parses the stats file, computes gzip sizes for each route, and uploads the result as a GitHub Actions artifact (the baseline).
-- **On pull request**: downloads the baseline artifact, parses the current stats file, calculates gzip sizes, and posts (or updates) a sticky comment with a route-by-route comparison table.
+- **On push to any branch**: parses the stats file, computes gzip sizes for each route, and uploads the result as a GitHub Actions artifact (per branch).
+- **On pull request**: downloads the baseline artifact from the PR's target branch, parses the current stats file, calculates gzip sizes, and posts (or updates) a sticky comment with a route-by-route comparison table.
+
+### Comparing against branches other than your default
+
+A PR is compared against a baseline stored for its **target branch**, so that branch needs a baseline — which means your workflow must run on pushes to it. The examples trigger on pushes to `main`, which covers the common case of PRs into `main`. To also compare PRs that target another long-lived branch (e.g. `develop`), add it to the push triggers:
+
+```yaml
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+```
+
+The baseline comes from the newest successful run of the workflow on the target branch that uploaded one. The lookup starts at the branch tip and walks back up to 25 commits, so a PR opened before the latest push has finished building still compares against the previous baseline. If none of those commits has a baseline, all routes show as "🆕 New".
+
+> **Notes:** Branch names are slugified into the artifact name (any character outside `A-Za-z0-9._-`, such as `/`, becomes `-`), so two branches differing only by such characters (e.g. `feat/a` and `feat-a`) would share a baseline. Each branch's baseline is kept under GitHub's default artifact retention (90 days); deleted branches leave an orphaned artifact until it expires.
 
 Chunk files and the app-paths manifest are resolved relative to the `.next` directory inferred from `stats-path`, so pointing it to a subdirectory (e.g. `apps/my-app/.next/diagnostics/route-bundle-stats.json`) works correctly without any additional configuration. See [`examples/monorepo.yml`](examples/monorepo.yml) for a complete monorepo setup.
 
